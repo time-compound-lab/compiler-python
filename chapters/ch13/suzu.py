@@ -1657,7 +1657,8 @@ def lex(src, errors):
         if m is None:
             ch = src[i]
             errors.append(SuzuError(i, unreadable(ch)))
-            half = unicodedata.normalize("NFKC", ch)
+            half = unicodedata.normalize(
+                "NFKC", ch)
             # 全角の記号
             if TOKEN.fullmatch(half):
                 toks.append(Token("op", half, i))
@@ -1742,7 +1743,8 @@ def parse_many(p, stop):
                 p.errors.append(err)
             if head.text == "let" and \
                     p.toks[begin + 1].kind == "name":
-                stmts.append(Let(       # 名前だけは覚える
+                # 名前だけは覚える
+                stmts.append(Let(
                     head.pos, p.toks[begin + 1].text,
                     None, Hole(head.pos)))
             p.recover(begin)
@@ -1877,7 +1879,8 @@ def check_program(src, unit):
     stmts = parse_program(src, unit.errors)
     fns = [s for s in stmts if isinstance(s, Fn)]
     rest = [s for s in stmts if not isinstance(s, Fn)]
-    funcs = signatures(parse_program(PRELUDE))
+    prelude = parse_program(PRELUDE)
+    funcs = signatures(prelude)
     for fn in fns:
         try:
             funcs |= signatures([fn], funcs)

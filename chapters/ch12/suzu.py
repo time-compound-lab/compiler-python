@@ -1676,8 +1676,11 @@ def check_Hole(c, n):
 
 
 # 続いた全角の数字か、続いた全角の記号
-WIDE = re.compile(r"[０-９][0-9０-９.．]*"
-                  r"|[！-／：-？［-］｛-～]+")
+WIDE = re.compile(
+    r"[\uff10-\uff19]"
+    r"[0-9\uff10-\uff19.\uff0e]*"
+    r"|[\uff01-\uff0f\uff1a-\uff1f"
+    r"\uff3b-\uff3d\uff5b-\uff5e]+")
 
 
 def lex(src, errors):

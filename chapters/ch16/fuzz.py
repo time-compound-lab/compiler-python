@@ -31,9 +31,11 @@ class Maker:
                 return self.leaf(t)
             return f"(-{left})"
         if t == "float" and pick < 0.2:
-            return f"float({self.expr('int', deep - 1)})"
+            inner = self.expr("int", deep - 1)
+            return f"float({inner})"
         if t == "int" and pick < 0.2:
-            return f"int({self.expr('float', deep - 1)})"
+            inner = self.expr("float", deep - 1)
+            return f"int({inner})"
         return f"({left} {op} {right})"
 
 
@@ -66,7 +68,8 @@ class Maker(Maker):
             return f"{pad}let {name_} = {value};\n"
         if way < 0.6:
             name_, t = r.choice(self.vars)
-            return f"{pad}{name_} = {self.expr(t, 3)};\n"
+            value = self.expr(t, 3)
+            return f"{pad}{name_} = {value};\n"
         if way < 0.75:
             return f"{pad}print({self.expr(t, 3)});\n"
         kept = list(self.vars)
@@ -74,7 +77,8 @@ class Maker(Maker):
         body = self.stmts(2, pad + "  ")
         self.vars = kept
         if way < 0.9:
-            return f"{pad}if {cond} {{\n{body}{pad}}}\n"
+            return (f"{pad}if {cond} {{\n"
+                    f"{body}{pad}}}\n")
         self.count += 1
         i = f"i{self.count}"
         return (f"{pad}let {i} = 0;\n"
@@ -160,7 +164,8 @@ class Maker(Maker):
     def expr(self, t, deep):
         if t == "bool" and deep \
                 and self.r.random() < 0.15:
-            return f"(not {self.expr(t, deep - 1)})"
+            inner = self.expr(t, deep - 1)
+            return f"(not {inner})"
         return super().expr(t, deep)
 
     def leaf(self, t):

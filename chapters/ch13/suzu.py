@@ -1657,20 +1657,27 @@ def check_Hole(c, n):
     return "?"
 
 
+# 続いた全角の数字か、続いた全角の記号
+WIDE = re.compile(r"[０-９][0-9０-９.．]*"
+                  r"|[！-／：-？［-］｛-～]+")
+
+
 def lex(src, errors):
     """読めない所は記録して、最後まで読む"""
     toks, i = [], 0
     while i < len(src):
         m = TOKEN.match(src, i)
         if m is None:
-            ch = src[i]
+            wide = WIDE.match(src, i)
+            end = wide.end() if wide else i + 1
+            ch = src[i:end]
             errors.append(SuzuError(i, unreadable(ch)))
-            half = unicodedata.normalize(
-                "NFKC", ch)
-            # 全角の記号
-            if TOKEN.fullmatch(half):
-                toks.append(Token("op", half, i))
-            i += 1
+            half = unicodedata.normalize("NFKC", ch)
+            if wide and TOKEN.match(half):
+                # 半角に直して、同じ所から読む
+                src = src[:i] + half + src[end:]
+            else:
+                i = end
             continue
         kind, text = m.lastgroup, m.group()
         if kind in WRONG:
@@ -1877,9 +1884,9 @@ def check_Call(c, n):
     ready = {key[0] for key in BUILTIN}
     hint = "" if n.name in ready \
         else near(n.name, [*ready, *c.funcs])
+    shown = ", ".join(types)
     raise SuzuError(
-        n.pos, f"{n.name}({', '.join(types)}) "
-               f"はありません{hint}")
+        n.pos, f"{n.name}({shown}) はありません{hint}")
 
 
 def check_program(src, unit):

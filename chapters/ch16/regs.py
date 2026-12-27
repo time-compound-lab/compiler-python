@@ -47,7 +47,9 @@ def liveness(code):
 
 def conflicts(code, live):
     """同じレジスタに置けない変数の組"""
-    pairs = set()
+    # 入力どうしは、入口で同時に生きている
+    pairs = {frozenset((a, b)) for a in live[0]
+             for b in live[0] if a != b}
     for i, line in enumerate(code):
         for a in use_def(line)[1]:
             others = live_out(code, live, i) - {a}

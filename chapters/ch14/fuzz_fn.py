@@ -24,17 +24,19 @@ class Maker(Maker):
         body = self.expr(out, 2)
         self.vars = []
         self.fns[name_] = want, out
-        return (f"fn {name_}(a: {want[0]}, b: {want[1]})"
-                f" -> {out} {{\n  return {body};\n}}\n")
+        a, b = want
+        return (f"fn {name_}(a: {a}, b: {b})"
+                f" -> {out} {{\n"
+                f"  return {body};\n}}\n")
 
     def expr(self, t, deep):
         fits = [n for n, f in self.fns.items()
                 if f[1] == t]
         if deep and fits and self.r.random() < 0.3:
             name_ = self.r.choice(fits)
-            a, b = self.fns[name_][0]
-            return (f"{name_}({self.expr(a, deep - 1)}, "
-                    f"{self.expr(b, deep - 1)})")
+            x, y = [self.expr(s, deep - 1)
+                    for s in self.fns[name_][0]]
+            return f"{name_}({x}, {y})"
         return super().expr(t, deep)
 
 

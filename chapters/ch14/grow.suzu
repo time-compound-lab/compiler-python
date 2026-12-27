@@ -1,0 +1,8 @@
+# grow.suzu
+let s = "";
+while true {
+  s = s + "x";
+  if len(s) % 10000 == 0 or len(s) > 46300 {
+    print(len(s));
+  }
+}

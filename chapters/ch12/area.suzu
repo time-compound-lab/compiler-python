@@ -1,0 +1,6 @@
+# area.suzu
+let width = 12;
+let height = width / 2 + 1;
+print(width * height);
+width = width - 4;
+print(width * height);

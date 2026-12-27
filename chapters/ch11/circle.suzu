@@ -1,0 +1,8 @@
+# circle.suzu
+let r = 5;
+let area = 3.14159 * float(r * r);
+print(area);
+print(area > 78.5);
+print(not (r == 5));
+print(int(area) / 2);
+print(1.0 / 0.0);

@@ -1,0 +1,27 @@
+# mandel.suzu
+let W = 360; let H = 240;
+fn escape(a: float, b: float) -> int {
+  let x = 0.0; let y = 0.0; let n = 0;
+  while n < 200 and x * x + y * y < 4.0 {
+    let t = x * x - y * y + a;
+    y = 2.0 * x * y + b;
+    x = t;
+    n = n + 1;
+  }
+  return n;
+}
+canvas(W, H);
+let j = 0;
+while j < H {
+  let i = 0;
+  while i < W {
+    let n = escape(float(i) / 120.0 - 2.1,
+                   float(j) / 120.0 - 1.0);
+    if n < 200 {
+      let c = rgb(n * 9 % 256, n * 5 % 256, 40 + n);
+      rect(i, j, 1, 1, c);
+    }
+    i = i + 1;
+  }
+  j = j + 1;
+}

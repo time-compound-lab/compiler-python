@@ -1,0 +1,41 @@
+# suzu_grammar.txt
+program → stmts
+stmts → stmt stmts | ε
+stmt → let name type_opt = expr ;
+stmt → if_stmt | while expr block
+stmt → fn name ( params ) result block
+stmt → return value ; | break ; | continue ;
+stmt → expr tail ;
+type_opt → : type | ε
+tail → = expr | ε
+value → expr | ε
+if_stmt → if expr block else_opt
+else_opt → else else_body | ε
+else_body → block | if_stmt
+block → { stmts }
+params → param more_params | ε
+more_params → , params | ε
+param → name : type
+result → -> type | ε
+type → name | [ type ]
+# suzu_grammar.txt　（続き）
+expr → and_e or_rest
+or_rest → or and_e or_rest | ε
+and_e → not_e and_rest
+and_rest → and not_e and_rest | ε
+not_e → not not_e | cmp
+cmp → sum cmp_rest
+cmp_rest → cmp_op sum cmp_rest | ε
+sum → term sum_rest
+sum_rest → + term sum_rest | - term sum_rest | ε
+term → unary term_rest
+term_rest → * unary term_rest | / unary term_rest
+term_rest → % unary term_rest | ε
+unary → - unary | postfix
+postfix → atom post_rest
+post_rest → [ expr ] post_rest | ε
+atom → int | float | str | true | false
+atom → ( expr ) | new type [ expr ] | name call_opt
+call_opt → ( args ) | ε
+args → expr more_args | ε
+more_args → , args | ε

@@ -1,0 +1,11 @@
+# circle2.suzu
+fn circle(x: int, y: int, r: int, color: int) {
+  let dy = -r;
+  while dy <= r {
+    let w = int(sqrt(float(r * r - dy * dy)));
+    rect(x - w, y + dy, 2 * w + 1, 1, color);
+    dy = dy + 1;
+  }
+}
+canvas(200, 200);
+circle(100, 100, 80, rgb(183, 155, 255));

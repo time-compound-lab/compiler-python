@@ -1,0 +1,10 @@
+# hello.suzu
+let word = "鈴" + "の音";
+print(word);
+print(len(word));
+print(word[0]);
+print(text(-2147483647 - 1));
+print("ab" == "a" + "b");
+let i = 0; let bar = "";
+while i < 5 { bar = bar + "#"; i = i + 1; }
+print(bar);

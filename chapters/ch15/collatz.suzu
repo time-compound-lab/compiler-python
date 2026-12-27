@@ -1,0 +1,14 @@
+# collatz.suzu
+let best = 0; let who = 0; let start = 1;
+while start < 100000 {
+  let n = start; let steps = 0;
+  while n != 1 {
+    if n % 2 == 0 { n = n / 2; }
+    else { n = 3 * n + 1; }
+    steps = steps + 1;
+  }
+  if steps > best { best = steps; who = start; }
+  start = start + 1;
+}
+print(who);
+print(best);

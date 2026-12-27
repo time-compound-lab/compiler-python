@@ -1,0 +1,1048 @@
+# ---- 第1章 ----
+
+import base64
+import shutil
+import subprocess
+import webbrowser
+from pathlib import Path
+
+
+def uleb(n):
+    """0 以上の整数を LEB128 で書く"""
+    out = bytearray()
+    while True:
+        low, n = n & 0x7F, n >> 7
+        if n == 0:
+            return bytes(out + bytes([low]))
+        # まだ続く印
+        out.append(low | 0x80)
+
+
+def sleb(n):
+    """負にもなる整数を LEB128 で書く"""
+    out = bytearray()
+    while True:
+        low, n = n & 0x7F, n >> 7
+        if n == (-1 if low & 0x40 else 0):
+            return bytes(out + bytes([low]))
+        out.append(low | 0x80)
+
+
+def vec(items):
+    """個数を書いてから、中身を並べる"""
+    return uleb(len(items)) + b"".join(items)
+
+
+def section(number, items):
+    body = vec(items)
+    return bytes([number]) + uleb(len(body)) + body
+
+
+def name(text):
+    data = text.encode("utf-8")
+    return uleb(len(data)) + data
+
+
+MAGIC = b"\0asm" + b"\x01\0\0\0"
+I32 = b"\x7f"
+
+
+def module_of(body):
+    """本体が body の関数 main だけのモジュール"""
+    functype = b"\x60" + vec([]) + vec([I32])
+    export = name("main") + b"\x00" + uleb(0)
+    code = vec([]) + body + b"\x0b"
+    return (MAGIC
+            + section(1, [functype])
+            + section(3, [uleb(0)])
+            + section(7, [export])
+            + section(10, [uleb(len(code)) + code]))
+
+
+NODE_JS = """
+const b64 = require("fs").readFileSync(0, "utf8");
+start(Buffer.from(b64, "base64"), console.log)
+  .catch(e => console.log(String(e)));
+"""
+
+
+PAGE = """<!doctype html>
+<meta charset="utf-8">
+<title>Suzu</title>
+<pre id="out"></pre>
+<script>
+const out = document.getElementById("out");
+const say = x => out.append(x + "\\n");
+@HOST@
+const bytes = Uint8Array.from(
+  atob("@WASM@"), c => c.charCodeAt(0));
+start(bytes, say).catch(say);
+</script>
+"""
+
+
+def write_page(wasm, path):
+    """ダブルクリックで開ける HTML を 1 枚書く"""
+    data = base64.b64encode(wasm)
+    b64 = data.decode("ascii")
+    page = PAGE.replace("@HOST@", HOST_JS)
+    page = page.replace("@WASM@", b64)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(page)
+
+
+def run(wasm, limit=60):
+    """動かして、表示された文字を返す"""
+    if shutil.which("node") is None:
+        page = Path("run.html").absolute()
+        write_page(wasm, page)
+        webbrowser.open(page.as_uri())
+        return "（ブラウザに表示しました）"
+    try:
+        done = subprocess.run(
+            ["node", "-e", HOST_JS + NODE_JS],
+            input=base64.b64encode(wasm),
+            capture_output=True, timeout=limit)
+    except subprocess.TimeoutExpired:
+        return "時間切れです"
+    text = done.stdout + done.stderr
+    return text.decode("utf-8").rstrip("\n")
+
+
+# ---- 第2章 ----
+
+import re
+import unicodedata
+from dataclasses import dataclass, field
+
+
+@dataclass
+class Token:
+    # int float name key op eof
+    kind: str
+    text: str       # 元の文字
+    pos: int        # 何文字目か（0 から）
+
+
+class SuzuError(Exception):
+    def __init__(self, pos, message):
+        super().__init__(message)
+        self.pos = pos
+        self.message = message
+
+
+KEYWORDS = set()
+
+TOKEN = re.compile(r"""
+  (?P<skip>  \s+ | \#[^\n]* )
+| (?P<float> [0-9]+\.[0-9]+ (?![\w.]) )
+| (?P<int>   [0-9]+ (?![\w.]) )
+| (?P<bad>   [0-9][\w.]* )
+| (?P<name>  [^\W\d]\w* )
+| (?P<op>    -> | [=!<>]= | [-+*/%<>=(){}\[\],;:] )
+""", re.VERBOSE)
+
+
+def lex(src):
+    toks, i = [], 0
+    while i < len(src):
+        m = TOKEN.match(src, i)
+        if m is None:
+            raise SuzuError(i, unreadable(src[i]))
+        kind, text = m.lastgroup, m.group()
+        if kind == "bad":
+            raise SuzuError(
+                i, f"数の書き方がおかしい: {text}")
+        if text in KEYWORDS:
+            kind = "key"
+        if kind != "skip":
+            toks.append(Token(kind, text, i))
+        i = m.end()
+    toks.append(Token("eof", "", len(src)))
+    return toks
+
+
+def unreadable(ch):
+    half = unicodedata.normalize("NFKC", ch)
+    if half != ch and half.isascii():
+        return f"全角の {ch} は使えません。{half} と書きます"
+    return f"読めない文字: {ch}"
+
+
+def line_of(src, pos):
+    """pos は何行目か（1 から）"""
+    return src.count("\n", 0, pos) + 1
+
+
+def cells(text):
+    """端末での幅。全角は 2 文字分"""
+    wide = unicodedata.east_asian_width
+    return sum(2 if wide(c) in "WF" else 1
+               for c in text)
+
+
+def show_error(src, err):
+    begin = src.rfind("\n", 0, err.pos) + 1
+    end = src.find("\n", err.pos)
+    line = src[begin:end if end >= 0 else len(src)]
+    before = src[begin:err.pos]
+    where = f"{line_of(src, err.pos)} 行目"
+    where += f" {len(before) + 1} 文字目"
+    return (f"{where}: {err.message}\n"
+            f"  {line}\n"
+            f"  {' ' * cells(before)}^")
+
+
+# ---- 第3章 ----
+
+@dataclass
+class Int:
+    pos: int
+    value: int
+
+
+@dataclass
+class Unary:
+    pos: int
+    op: str
+    right: object
+
+
+@dataclass
+class Binary:
+    pos: int
+    op: str
+    left: object
+    right: object
+
+
+class Parser:
+    def __init__(self, src):
+        self.toks = lex(src)
+        self.i = 0
+
+    @property
+    def tok(self):
+        return self.toks[self.i]
+
+    def next(self):
+        t = self.tok
+        if t.kind != "eof":
+            self.i += 1
+        return t
+
+    def accept(self, text):
+        """次が text なら読んで進む。違えば None"""
+        if self.tok.text == text:
+            return self.next()
+        return None
+
+    def expect(self, text):
+        """次は text のはず。違えばエラー"""
+        t = self.accept(text)
+        if t is None:
+            raise SuzuError(
+                self.tok.pos,
+                f"{text} があるはずの所に"
+                f" {self.what()} があります")
+        return t
+
+    def what(self):
+        if self.tok.kind == "eof":
+            return "ファイルの終わり"
+        return self.tok.text
+
+
+LEVEL = {"+": 5, "-": 5, "*": 6, "/": 6, "%": 6}
+
+
+def parse_expr(p, least=1):
+    """強さが least 以上の演算子だけを読む"""
+    left = parse_unary(p)
+    while LEVEL.get(p.tok.text, 0) >= least:
+        op = p.next()
+        right = parse_expr(p, LEVEL[op.text] + 1)
+        left = Binary(op.pos, op.text, left, right)
+    return left
+
+
+def parse_only_expr(src):
+    p = Parser(src)
+    tree = parse_expr(p)
+    if p.tok.kind != "eof":
+        raise SuzuError(
+            p.tok.pos,
+            f"式のあとに {p.what()} が残っています")
+    return tree
+
+
+def show_tree(n, indent=0):
+    """木を、字下げで表示する"""
+    pad = "  " * indent
+    if isinstance(n, Binary):
+        print(pad + n.op)
+        show_tree(n.left, indent + 1)
+        show_tree(n.right, indent + 1)
+    elif isinstance(n, Unary):
+        print(pad + n.op + "（符号）")
+        show_tree(n.right, indent + 1)
+    else:
+        print(pad + str(n.value))
+
+
+# ---- 第4章 ----
+
+OP = {
+    "i32.const": 0x41,
+    "i32.add": 0x6A, "i32.sub": 0x6B,
+    "i32.mul": 0x6C, "i32.div_s": 0x6D,
+    "i32.rem_s": 0x6F,
+}
+# 命令に付く数の書き方
+ARG = {"i32.const": sleb}
+
+INT_OP = {"+": "i32.add", "-": "i32.sub",
+          "*": "i32.mul", "/": "i32.div_s",
+          "%": "i32.rem_s"}
+
+
+class Code:
+    """関数 1 つ分の命令をためる"""
+    def __init__(self):
+        self.ins = []
+
+    def emit(self, op, *args):
+        self.ins.append((op, *args))
+
+
+def gen(f, n):
+    """節の種類の名前で、担当の関数を呼ぶ"""
+    globals()["gen_" + type(n).__name__](f, n)
+
+
+def compile_expr(src):
+    f = Code()
+    gen(f, parse_only_expr(src))
+    return f.ins
+
+
+def encode(ins):
+    """命令のならびを、バイト列にする"""
+    out = b""
+    for op, *args in ins:
+        out += bytes([OP[op]])
+        out += b"".join(ARG[op](a) for a in args)
+    return out
+
+
+SIG = {"i32.const": ([], ["i32"])}
+for op in INT_OP.values():
+    SIG[op] = (["i32", "i32"], ["i32"])
+
+
+def gate(ins, result):
+    """動かさずに、スタックの型だけを追う検査"""
+    stack = []
+    for at, (op, *_) in enumerate(ins):
+        takes, gives = SIG[op]
+        for want in reversed(takes):
+            if not stack:
+                return f"{at} 番 {op}: スタックが空です"
+            got = stack.pop()
+            if got != want:
+                return f"{at} 番 {op}: 型が違います"
+        stack += gives
+    if stack != result:
+        return f"終わり: {result} のはずが {stack}"
+    return "通ってよし"
+
+
+# ---- 第5章 ----
+
+@dataclass
+class Var:
+    pos: int
+    name: str
+
+
+@dataclass
+class Call:
+    pos: int
+    name: str
+    args: list
+
+
+@dataclass
+class Let:
+    pos: int
+    name: str
+    # 書いてあれば型（第6章）
+    kind: object
+    value: object
+
+
+@dataclass
+class Assign:
+    pos: int
+    target: object
+    value: object
+
+
+@dataclass
+class ExprStmt:
+    pos: int
+    expr: object
+
+
+KEYWORDS |= {"let"}
+
+
+# 式の頭になれる語
+ATOMS = {"int", "name"}
+
+
+def parse_primary(p):
+    t = p.tok
+    what = t.text if t.kind == "key" else t.kind
+    if what in ATOMS:
+        return globals()["atom_" + what](p, p.next())
+    if p.accept("("):
+        inside = parse_expr(p)
+        p.expect(")")
+        return inside
+    raise SuzuError(
+        p.tok.pos,
+        f"式があるはずの所に {p.what()} があります")
+
+
+def atom_int(p, t):
+    return Int(t.pos, int(t.text))
+
+
+def atom_name(p, t):
+    if not p.accept("("):
+        return Var(t.pos, t.text)
+    args = []
+    while p.tok.text != ")":
+        args.append(parse_expr(p))
+        if not p.accept(","):
+            break
+    p.expect(")")
+    return Call(t.pos, t.text, args)
+
+
+def parse_stmt(p):
+    """文を 1 つ読む。頭の語で担当を選ぶ"""
+    if p.tok.kind == "key":
+        rule = globals().get("stmt_" + p.tok.text)
+        if rule:
+            return rule(p, p.next())
+    left = parse_expr(p)
+    eq = p.accept("=")
+    if eq:
+        right = parse_expr(p)
+        p.expect(";")
+        return Assign(eq.pos, left, right)
+    p.expect(";")
+    return ExprStmt(left.pos, left)
+
+
+def parse_name(p):
+    if p.tok.kind != "name":
+        raise SuzuError(
+            p.tok.pos,
+            f"名前があるはずの所に {p.what()} があります")
+    return p.next()
+
+
+def parse_program(src):
+    p = Parser(src)
+    stmts = []
+    while p.tok.kind != "eof":
+        stmts.append(parse_stmt(p))
+    return stmts
+
+
+@dataclass
+class Slot:
+    """変数 1 つの置き場所"""
+    index: int
+    type: str
+
+
+class Checker:
+    def __init__(self):
+        # 内側ほど後ろ
+        self.scopes = [{}]
+        # 変数の型。番号の順
+        self.locals = []
+
+    def declare(self, pos, name, type_):
+        if name in self.scopes[-1]:
+            raise SuzuError(
+                pos, f"{name} はもう宣言されています")
+        slot = Slot(len(self.locals), type_)
+        self.locals.append(type_)
+        self.scopes[-1][name] = slot
+        return slot
+
+    def find(self, pos, name):
+        for scope in reversed(self.scopes):
+            if name in scope:
+                return scope[name]
+        raise SuzuError(pos, f"{name} が宣言されていません")
+
+
+OP |= {"call": 0x10, "local.get": 0x20,
+       "local.set": 0x21}
+ARG |= {"call": uleb, "local.get": uleb,
+        "local.set": uleb}
+
+
+def gen_Int(f, n):
+    f.emit("i32.const", n.value)
+
+
+def gen_Var(f, n):
+    f.emit("local.get", n.slot.index)
+
+
+def gen_Let(f, n):
+    gen(f, n.value)
+    f.emit("local.set", n.slot.index)
+
+
+def gen_Assign(f, n):
+    gen(f, n.value)
+    f.emit("local.set", n.target.slot.index)
+
+
+@dataclass
+class Func:
+    name: str
+    params: list        # 引数の型
+    result: str         # 戻り値の型
+    # 引数のあとに続く変数の型
+    locals: list
+    ins: list
+
+
+VALTYPE = {"int": b"\x7f"}
+HOST = {"print_int": (["int"], "void")}
+
+
+def functype(params, result):
+    gives = [] if result == "void" else [VALTYPE[result]]
+    return (b"\x60" + vec([VALTYPE[t] for t in params])
+            + vec(gives))
+
+
+def code_entry(func, number):
+    """関数 1 つの本体。名前の call を番号に直す"""
+    ins = [("call", number[i[1]])
+           if i[0] == "call" else i for i in func.ins]
+    groups = [uleb(1) + VALTYPE[t] for t in func.locals]
+    code = vec(groups) + encode(ins) + b"\x0b"
+    return uleb(len(code)) + code
+
+
+def link(funcs):
+    """関数を集めて、1 つのモジュールにする"""
+    number = {n: i for i, n in enumerate(HOST)}
+    for func in funcs:
+        number[func.name] = len(number)
+    types = [functype(*sig) for sig in HOST.values()]
+    types += [functype(f.params, f.result)
+              for f in funcs]
+    imports = [name("host") + name(n) + b"\x00" + uleb(i)
+               for i, n in enumerate(HOST)]
+    exports = [name(f.name) + b"\x00"
+               + uleb(number[f.name]) for f in funcs]
+    return (MAGIC
+            + section(1, types)
+            + section(2, imports)
+            + section(3, [uleb(number[f.name])
+                          for f in funcs])
+            + section(7, exports)
+            + section(10, [code_entry(f, number)
+                           for f in funcs]))
+
+
+def compile_funcs(src):
+    stmts = parse_program(src)
+    c, f = Checker(), Code()
+    for s in stmts:
+        check(c, s)
+        gen(f, s)
+    return [Func("main", [], "void", c.locals, f.ins)]
+
+
+def compile_suzu(src):
+    return link(compile_funcs(src))
+
+
+def main(argv):
+    """szc.py から呼ばれる入口"""
+    path = argv[1]
+    with open(path, encoding="utf-8") as fp:
+        src = fp.read()
+    try:
+        wasm = compile_suzu(src)
+    except SuzuError as err:
+        print(show_error(src, err))
+        return 1
+    page = path.removesuffix(".suzu") + ".html"
+    write_page(wasm, page)
+    out = run(wasm)
+    if out:
+        print(out)
+    print(f"（{len(wasm)} バイト。{page} を書きました）")
+    return 0
+
+
+# ---- 第6章 ----
+
+import struct
+
+
+@dataclass
+class Float:
+    pos: int
+    value: float
+
+
+@dataclass
+class Bool:
+    pos: int
+    value: bool
+
+
+KEYWORDS |= {"true", "false", "not"}
+LEVEL |= {"==": 4, "!=": 4, "<": 4, "<=": 4,
+          ">": 4, ">=": 4}
+TYPES = {"int", "float", "bool"}
+ATOMS |= {"float", "true", "false"}
+
+
+def atom_float(p, t):
+    return Float(t.pos, float(t.text))
+
+
+def atom_true(p, t):
+    return Bool(t.pos, t.text == "true")
+
+
+atom_false = atom_true
+
+
+def parse_unary(p):
+    op = p.accept("-")
+    if op:
+        return Unary(op.pos, "-", parse_unary(p))
+    op = p.accept("not")
+    # 比較より弱く、and より強い
+    if op:
+        return Unary(op.pos, "not", parse_expr(p, 3))
+    return parse_primary(p)
+
+
+def parse_type(p):
+    t = parse_name(p)
+    if t.text not in TYPES:
+        raise SuzuError(
+            t.pos, f"{t.text} という型はありません")
+    return t.text
+
+
+def stmt_let(p, t):
+    who = parse_name(p)
+    kind = parse_type(p) if p.accept(":") else None
+    p.expect("=")
+    value = parse_expr(p)
+    p.expect(";")
+    return Let(who.pos, who.text, kind, value)
+
+
+# (演算子, 左の型, 右の型) → (結果の型, 命令)
+RULES = {}
+for op, ins in {"+": "add", "-": "sub", "*": "mul",
+                "/": "div_s", "%": "rem_s"}.items():
+    RULES[op, "int", "int"] = "int", "i32." + ins
+for op, ins in {"+": "add", "-": "sub", "*": "mul",
+                "/": "div"}.items():
+    RULES[op, "float", "float"] = "float", "f64." + ins
+for op, ins in {"==": "eq", "!=": "ne", "<": "lt",
+                "<=": "le", ">": "gt",
+                ">=": "ge"}.items():
+    tail = "" if op in ("==", "!=") else "_s"
+    RULES[op, "int", "int"] = "bool", "i32." + ins + tail
+    RULES[op, "float", "float"] = "bool", "f64." + ins
+RULES["==", "bool", "bool"] = "bool", "i32.eq"
+RULES["!=", "bool", "bool"] = "bool", "i32.ne"
+
+
+# (名前, 引数の型…) → (結果の型, 命令)
+BUILTIN = {
+    ("print", "int"): ("void", ("call", "print_int")),
+    ("print", "float"):
+        ("void", ("call", "print_float")),
+    ("print", "bool"): ("void", ("call", "print_bool")),
+    ("float", "int"): ("float", ("f64.convert_i32_s",)),
+    ("int", "float"): ("int", ("i32.trunc_f64_s",)),
+    ("sqrt", "float"): ("float", ("f64.sqrt",)),
+}
+
+
+def check(c, n):
+    """節の型を調べて、節に書き込む"""
+    n.type = globals()["check_" + type(n).__name__](c, n)
+    return n.type
+
+
+def need(pos, want, got):
+    if want != got:
+        raise SuzuError(
+            pos, f"{want} が要る所に {got} があります")
+
+
+def check_Int(c, n):
+    if n.value > 2**31 - 1:
+        raise SuzuError(n.pos, "大きすぎる数です")
+    return "int"
+
+
+def check_Float(c, n):
+    return "float"
+
+
+def check_Bool(c, n):
+    return "bool"
+
+
+def check_Unary(c, n):
+    t = check(c, n.right)
+    ok = ("bool",) if n.op == "not" else ("int", "float")
+    if t not in ok:
+        raise SuzuError(
+            n.pos, f"{n.op} は {t} に使えません")
+    return t
+
+
+def check_Binary(c, n):
+    a, b = check(c, n.left), check(c, n.right)
+    if (n.op, a, b) not in RULES:
+        raise SuzuError(
+            n.pos, f"{a} {n.op} {b} という計算はありません")
+    result, n.ins = RULES[n.op, a, b]
+    return result
+
+
+def check_Var(c, n):
+    n.slot = c.find(n.pos, n.name)
+    return n.slot.type
+
+
+def check_Call(c, n):
+    types = [check(c, a) for a in n.args]
+    if (n.name, *types) not in BUILTIN:
+        shown = ", ".join(types)
+        raise SuzuError(
+            n.pos, f"{n.name}({shown}) はありません")
+    result, n.ins = BUILTIN[(n.name, *types)]
+    return result
+
+
+def check_Let(c, n):
+    t = check(c, n.value)
+    if n.kind:
+        need(n.value.pos, n.kind, t)
+    if t == "void":
+        raise SuzuError(n.value.pos, "値を返さない式です")
+    n.slot = c.declare(n.pos, n.name, t)
+    return "void"
+
+
+def check_Assign(c, n):
+    if not isinstance(n.target, Var):
+        raise SuzuError(n.pos, "= の左は変数だけです")
+    need(n.value.pos, check(c, n.target),
+         check(c, n.value))
+    return "void"
+
+
+def check_ExprStmt(c, n):
+    check(c, n.expr)
+    return "void"
+
+
+def f64(x):
+    # 小さい桁から 8 バイト
+    return struct.pack("<d", x)
+
+
+OP |= {
+    "drop": 0x1A, "f64.const": 0x44, "i32.eqz": 0x45,
+    "i32.eq": 0x46, "i32.ne": 0x47, "i32.lt_s": 0x48,
+    "i32.gt_s": 0x4A, "i32.le_s": 0x4C,
+    "i32.ge_s": 0x4E,
+    "f64.eq": 0x61, "f64.ne": 0x62, "f64.lt": 0x63,
+    "f64.gt": 0x64, "f64.le": 0x65, "f64.ge": 0x66,
+    "f64.neg": 0x9A, "f64.sqrt": 0x9F, "f64.add": 0xA0,
+    "f64.sub": 0xA1, "f64.mul": 0xA2, "f64.div": 0xA3,
+    "i32.trunc_f64_s": 0xAA, "f64.convert_i32_s": 0xB7,
+}
+ARG["f64.const"] = f64
+VALTYPE |= {"float": b"\x7c", "bool": b"\x7f"}
+HOST |= {"print_float": (["float"], "void"),
+         "print_bool": (["bool"], "void")}
+
+
+def gen_Float(f, n):
+    f.emit("f64.const", n.value)
+
+
+def gen_Bool(f, n):
+    f.emit("i32.const", int(n.value))
+
+
+def gen_Unary(f, n):
+    if n.op == "not":
+        gen(f, n.right)
+        f.emit("i32.eqz")
+    elif n.type == "float":
+        gen(f, n.right)
+        f.emit("f64.neg")
+    else:
+        f.emit("i32.const", 0)
+        gen(f, n.right)
+        f.emit("i32.sub")
+
+
+def gen_Call(f, n):
+    for a in n.args:
+        gen(f, a)
+    f.emit(*n.ins)
+
+
+def gen_ExprStmt(f, n):
+    gen(f, n.expr)
+    if n.expr.type != "void":
+        # 使わない値を捨てる
+        f.emit("drop")
+
+
+HOST_JS = """
+function makeHost(say) {
+  return {
+    print_int: x => say(String(x)),
+    print_float: x => say(
+      Number.isInteger(x) ? x.toFixed(1) : String(x)),
+    print_bool: x => say(x ? "true" : "false"),
+  };
+}
+async function start(bytes, say) {
+  const host = makeHost(say);
+  const { instance } =
+    await WebAssembly.instantiate(bytes, { host });
+  instance.exports.main();
+}
+"""
+
+
+# ---- 第7章 ----
+
+@dataclass
+class If:
+    pos: int
+    cond: object
+    then: list
+    other: list
+
+
+@dataclass
+class While:
+    pos: int
+    cond: object
+    body: list
+
+
+@dataclass
+class Break:
+    pos: int
+
+
+@dataclass
+class Continue:
+    pos: int
+
+
+KEYWORDS |= {"if", "else", "while", "break", "continue",
+             "and", "or"}
+LEVEL |= {"or": 1, "and": 2}
+
+
+def parse_block(p):
+    p.expect("{")
+    stmts = []
+    while p.tok.text != "}" and p.tok.kind != "eof":
+        stmts.append(parse_stmt(p))
+    p.expect("}")
+    return stmts
+
+
+def stmt_if(p, t):
+    cond = parse_expr(p)
+    then, other = parse_block(p), []
+    if p.accept("else"):
+        again = p.accept("if")
+        other = ([stmt_if(p, again)] if again
+                 else parse_block(p))
+    return If(t.pos, cond, then, other)
+
+
+def stmt_while(p, t):
+    return While(t.pos, parse_expr(p), parse_block(p))
+
+
+def stmt_break(p, t):
+    p.expect(";")
+    return Break(t.pos)
+
+
+def stmt_continue(p, t):
+    p.expect(";")
+    return Continue(t.pos)
+
+
+class Checker(Checker):
+    # いま何重のループの中か
+    loops = 0
+
+    def block(self, stmts):
+        """中で宣言した名前は、外に出たら忘れる"""
+        self.scopes.append({})
+        for s in stmts:
+            check(self, s)
+        self.scopes.pop()
+
+
+def check_If(c, n):
+    need(n.cond.pos, "bool", check(c, n.cond))
+    c.block(n.then)
+    c.block(n.other)
+    return "void"
+
+
+def check_While(c, n):
+    need(n.cond.pos, "bool", check(c, n.cond))
+    c.loops += 1
+    c.block(n.body)
+    c.loops -= 1
+    return "void"
+
+
+def check_Break(c, n):
+    if c.loops == 0:
+        raise SuzuError(n.pos, "ループの外では使えません")
+    return "void"
+
+
+check_Continue = check_Break
+
+RULES["and", "bool", "bool"] = "bool", "and"
+RULES["or", "bool", "bool"] = "bool", "or"
+
+
+OP |= {"unreachable": 0x00, "block": 0x02, "loop": 0x03,
+       "if": 0x04, "else": 0x05, "end": 0x0B,
+       "br": 0x0C, "br_if": 0x0D}
+
+
+def blocktype(t):
+    return b"\x40" if t == "void" else VALTYPE[t]
+
+
+ARG |= {"block": blocktype, "loop": blocktype,
+        "if": blocktype, "br": uleb, "br_if": uleb}
+
+
+class Code(Code):
+    def __init__(self):
+        super().__init__()
+        # いま何重の囲みの中か
+        self.depth = 0
+        # (break の先, continue の先)
+        self.loops = []
+
+    def open(self, op, type_="void"):
+        self.emit(op, type_)
+        self.depth += 1
+        return self.depth
+
+    def close(self):
+        self.emit("end")
+        self.depth -= 1
+
+    def jump(self, op, target):
+        """外へ何枚目の囲みか、に直して飛ぶ"""
+        self.emit(op, self.depth - target)
+
+
+def gen_block(f, stmts):
+    for s in stmts:
+        gen(f, s)
+
+
+def gen_If(f, n):
+    gen(f, n.cond)
+    f.open("if")
+    gen_block(f, n.then)
+    if n.other:
+        f.emit("else")
+        gen_block(f, n.other)
+    f.close()
+
+
+def gen_While(f, n):
+    out = f.open("block")
+    top = f.open("loop")
+    gen(f, n.cond)
+    f.emit("i32.eqz")
+    f.jump("br_if", out)
+    f.loops.append((out, top))
+    gen_block(f, n.body)
+    f.loops.pop()
+    f.jump("br", top)
+    f.close()
+    f.close()
+
+
+def gen_Break(f, n):
+    f.jump("br", f.loops[-1][0])
+
+
+def gen_Continue(f, n):
+    f.jump("br", f.loops[-1][1])
+
+
+def gen_Binary(f, n):
+    if n.op in ("and", "or"):
+        return gen_short(f, n)
+    gen(f, n.left)
+    gen(f, n.right)
+    f.emit(n.ins)
+
+
+def gen_short(f, n):
+    """and と or。左だけで決まれば、右は計算しない"""
+    gen(f, n.left)
+    f.open("if", "bool")
+    if n.op == "and":
+        gen(f, n.right)
+        f.emit("else")
+        f.emit("i32.const", 0)
+    else:
+        f.emit("i32.const", 1)
+        f.emit("else")
+        gen(f, n.right)
+    f.close()

@@ -1,0 +1,11 @@
+# wrong.suzu
+let x = 3
+let total = 0;
+whlie x > 0 { total = total + x; }
+fn area(r: float) { print(2 * r); }
+print(aera(1.5));
+let y: int = totl + 1;
+print(y);
+print("abc);
+let z = 5 ＋ 1;
+if x { print(1); }

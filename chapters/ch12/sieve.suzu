@@ -1,0 +1,13 @@
+# sieve.suzu
+let N = 5000000;
+let no = new bool[N + 1];
+let count = 0; let i = 2;
+while i <= N {
+  if not no[i] {
+    count = count + 1;
+    let j = i + i;
+    while j <= N { no[j] = true; j = j + i; }
+  }
+  i = i + 1;
+}
+print(count);

@@ -1,0 +1,37 @@
+# glider.suzu
+let W = 64; let H = 64; let S = 6;
+let now = new int[W * H]; let old = new int[W * H];
+fn count(x: int, y: int) -> int {
+  let sum = -old[y * W + x]; let dy = -1;
+  while dy <= 1 {
+    let dx = -1;
+    while dx <= 1 {
+      let xx = (x + dx + W) % W;
+      let yy = (y + dy + H) % H;
+      sum = sum + old[yy * W + xx];
+      dx = dx + 1;
+    }
+    dy = dy + 1;
+  }
+  return sum;
+}
+fn frame() {
+  let t = old; old = now; now = t;
+  let y = 0;
+  while y < H {
+    let x = 0;
+    while x < W {
+      let n = count(x, y); let i = y * W + x;
+      let color = rgb(16, 16, 20); now[i] = 0;
+      if n == 3 or n == 2 and old[i] == 1 {
+        now[i] = 1; color = rgb(183, 155, 255);
+      }
+      rect(x * S, y * S, S - 1, S - 1, color);
+      x = x + 1;
+    }
+    y = y + 1;
+  }
+}
+canvas(W * S, H * S);
+now[1] = 1; now[W + 2] = 1; now[2 * W] = 1;
+now[2 * W + 1] = 1; now[2 * W + 2] = 1;

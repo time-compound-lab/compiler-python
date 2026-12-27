@@ -1,0 +1,28 @@
+# ball2.suzu　すり抜けない版（付録B、第11章の 3）
+let W = 320; let H = 240;
+let x = 160.0; let y = 60.0;
+let vx = 2.0; let vy = 2.0;
+let bar = 130; let score = 0;
+
+fn frame() {
+  if key("ArrowLeft") and bar > 0 { bar = bar - 5; }
+  if key("ArrowRight") and bar < 260 { bar = bar + 5; }
+  let before = y;
+  x = x + vx; y = y + vy;
+  if x < 0.0 or x > float(W - 8) { vx = -vx; }
+  if y < 0.0 { vy = -vy; }
+  if before <= 212.0 and y > 212.0 {
+    let hit = int(x) - bar;
+    if hit > -8 and hit < 60 {
+      vy = -vy * 1.05;
+      vx = float(hit - 26) / 10.0;
+      score = score + 1;
+      print("打ち返した回数 " + text(score));
+    }
+  }
+  if y > float(H) { x = 160.0; y = 60.0; vy = 2.0; }
+  rect(0, 0, W, H, rgb(16, 16, 20));
+  rect(int(x), int(y), 8, 8, rgb(255, 255, 255));
+  rect(bar, 220, 60, 6, rgb(183, 155, 255));
+}
+canvas(W, H);

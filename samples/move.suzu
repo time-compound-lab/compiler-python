@@ -1,0 +1,32 @@
+# move.suzu
+let W = 240; let H = 160;
+let cx = -0.6; let cy = 0.0; let size = 1.5;
+fn escape(a: float, b: float) -> int {
+  let x = 0.0; let y = 0.0; let n = 0;
+  while n < 100 and x * x + y * y < 4.0 {
+    let t = x * x - y * y + a;
+    y = 2.0 * x * y + b; x = t; n = n + 1;
+  }
+  return n;
+}
+fn frame() {
+  let s = size * 0.03;
+  if key("ArrowLeft") { cx = cx - s; }
+  if key("ArrowRight") { cx = cx + s; }
+  if key("ArrowUp") { cy = cy - s; }
+  if key("ArrowDown") { cy = cy + s; }
+  if key("z") { size = size * 0.97; }
+  let j = 0;
+  while j < H {
+    let i = 0;
+    while i < W {
+      let a = cx + float(i - W / 2) * size / 120.0;
+      let b = cy + float(j - H / 2) * size / 120.0;
+      let n = escape(a, b);
+      rect(i, j, 1, 1, rgb(n * 2, n, 40 + n));
+      i = i + 1;
+    }
+    j = j + 1;
+  }
+}
+canvas(W, H);

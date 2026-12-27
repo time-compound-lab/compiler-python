@@ -105,10 +105,11 @@ def run(wasm, limit=60):
         write_page(wasm, page)
         webbrowser.open(page.as_uri())
         return "（ブラウザに表示しました）"
+    data = base64.b64encode(wasm)
     try:
         done = subprocess.run(
             ["node", "-e", HOST_JS + NODE_JS],
-            input=base64.b64encode(wasm),
+            input=data,
             capture_output=True, timeout=limit)
     except subprocess.TimeoutExpired:
         return "時間切れです"

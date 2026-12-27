@@ -9,7 +9,8 @@ fn frame() {
   if key("ArrowRight") and bar < 260 { bar = bar + 5; }
   let before = y;
   x = x + vx; y = y + vy;
-  if x < 0.0 or x > float(W - 8) { vx = -vx; }
+  if x < 0.0 and vx < 0.0 { vx = -vx; }
+  if x > float(W - 8) and vx > 0.0 { vx = -vx; }
   if y < 0.0 { vy = -vy; }
   if before <= 212.0 and y > 212.0 {
     let hit = int(x) - bar;

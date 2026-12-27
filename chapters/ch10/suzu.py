@@ -98,10 +98,11 @@ def run(wasm, limit=60):
         write_page(wasm, page)
         webbrowser.open(page.as_uri())
         return "（ブラウザに表示しました）"
+    data = base64.b64encode(wasm)
     try:
         done = subprocess.run(
             ["node", "-e", HOST_JS + NODE_JS],
-            input=base64.b64encode(wasm),
+            input=data,
             capture_output=True, timeout=limit)
     except subprocess.TimeoutExpired:
         return "時間切れです"
@@ -379,6 +380,9 @@ def parse_primary(p):
 
 
 def atom_int(p, t):
+    # Python の int( ) は、長すぎる数字を断る
+    if len(t.text) > 99:
+        raise SuzuError(t.pos, "数字が長すぎます")
     return Int(t.pos, int(t.text))
 
 
@@ -541,8 +545,8 @@ class Bool:
 
 
 KEYWORDS |= {"true", "false", "not"}
-LEVEL |= {"==": 4, "!=": 4, "<": 4, "<=": 4,
-          ">": 4, ">=": 4}
+LEVEL |= {"==": 4, "!=": 4}
+LEVEL |= {"<": 4, "<=": 4, ">": 4, ">=": 4}
 TYPES = {"int", "float", "bool"}
 ATOMS |= {"float", "true", "false"}
 
@@ -1061,9 +1065,14 @@ SIZE = {"int": 4, "float": 8, "bool": 4}  # 1 個のバイト数
 
 
 def parse_type(p):
-    if p.accept("["):
+    begin = p.accept("[")
+    if begin:
         inside = parse_type(p)
         p.expect("]")
+        if inside not in SIZE:
+            raise SuzuError(
+                begin.pos,
+                "配列の中身は int float bool です")
         return f"[{inside}]"
     t = parse_name(p)
     if t.text not in TYPES:

@@ -8,7 +8,8 @@ fn frame() {
   if key("ArrowLeft") and bar > 0 { bar = bar - 5; }
   if key("ArrowRight") and bar < 260 { bar = bar + 5; }
   x = x + vx; y = y + vy;
-  if x < 0.0 or x > float(W - 8) { vx = -vx; }
+  if x < 0.0 and vx < 0.0 { vx = -vx; }
+  if x > float(W - 8) and vx > 0.0 { vx = -vx; }
   if y < 0.0 { vy = -vy; }
   if vy > 0.0 and y > 212.0 and y < 220.0 {
     let hit = int(x) - bar;

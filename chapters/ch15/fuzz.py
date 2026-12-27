@@ -130,14 +130,14 @@ def differs(src):
 def shrink(src):
     """食い違ったまま、行を減らせるだけ減らす"""
     lines, before = src.splitlines(), None
-    # 減らなくなるまで
     while lines != before:
         before = lines
         for size in (8, 4, 2, 1):
             i = 0
             while i < len(lines):
                 less = lines[:i] + lines[i + size:]
-                if differs("\n".join(less)):
+                text = "\n".join(less)
+                if differs(text):
                     lines = less
                 else:
                     i += 1

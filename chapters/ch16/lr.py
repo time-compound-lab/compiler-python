@@ -84,7 +84,11 @@ def lr_trace(rules, words):
             end = "受理" if what == "還元" else what
             return lines + [(*here, end)]
         a, body = rules[k]
-        lines.append((*here, f"{a} → {' '.join(body)}"))
-        del stack[-len(body):], seen[-len(body):]
+        right = " ".join(body) or "ε"
+        lines.append((*here, f"{a} → {right}"))
+        # 右辺が ε なら、何も取り除かない
+        for _ in body:
+            stack.pop()
+            seen.pop()
         stack.append(moves[stack[-1], a])
         seen.append(a)
